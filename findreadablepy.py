@@ -1,0 +1,109 @@
+import argparse
+import re
+import ssl
+import sys
+from collections import Counter
+from getpass import getpass
+
+from ldap3 import BASE, GSSAPI, NONE, SASL, SIMPLE, Connection, Server, Tls
+from ldap3.core.exceptions import LDAPException
+
+CONFIDENTIAL = 0x80
+SENSITIVE_NAME = re.compile(
+    r"pass|pwd|secret|key|cred|laps|dpapi|roaming|cert|crypt|token|supplemental", re.I
+)
+
+
+def entries(responses):
+    return (entry["raw_attributes"] for entry in responses if entry["type"] == "searchResEntry")
+
+
+def audit(connection, base_dn):
+    connection.search("", "(objectClass=*)", search_scope=BASE, attributes=["schemaNamingContext"])
+    root = next(entries(connection.response), {})
+    if not root.get("schemaNamingContext"):
+        raise ValueError("RootDSE did not return schemaNamingContext.")
+    schema_dn = root["schemaNamingContext"][0].decode("utf-8")
+
+    search = connection.extend.standard.paged_search
+    schema = {}
+    for attrs in entries(search(
+        schema_dn, "(objectClass=attributeSchema)", attributes=["lDAPDisplayName", "searchFlags"],
+        paged_size=200, paged_criticality=True,
+    )):
+        name = attrs["lDAPDisplayName"][0].decode("utf-8")
+        schema[name.casefold()] = (name, int((attrs.get("searchFlags") or [0])[0]))
+    if not schema:
+        raise ValueError("The directory returned no attribute schema definitions.")
+
+    seen = Counter()
+    names = {}
+    total = 0
+    for attrs in entries(search(
+        base_dn, "(|(objectClass=user)(objectClass=computer))", attributes=["*"],
+        types_only=True, paged_size=200, paged_criticality=True,
+    )):
+        total += 1
+        per_entry = {name.split(";", 1)[0].casefold(): name.split(";", 1)[0] for name in attrs}
+        seen.update(per_entry.keys())
+        names.update(per_entry)
+
+    print(f"Entries returned: {total} | Distinct attribute names: {len(seen)}")
+    print(f"{'ATTRIBUTE':<38} {'ENTRIES':>8}  FINDING")
+    for key, count in sorted(seen.items()):
+        name, flags = schema.get(key, (names[key], None))
+        if flags is None:
+            finding = "schema definition unavailable"
+        elif flags & CONFIDENTIAL:
+            finding = "confidential flag set"
+        elif SENSITIVE_NAME.search(name):
+            finding = "sensitive name match"
+        else:
+            continue
+        print(f"{name:<38} {count:>8}  {finding}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Audit AD attribute names returned over LDAPS.")
+    parser.add_argument("target", help="DC FQDN, or DOMAIN/user@dc.example.com for password auth")
+    parser.add_argument("--base-dn", required=True, help="LDAP subtree to audit")
+    parser.add_argument("-k", action="store_true", help="use the current Kerberos credential cache")
+    parser.add_argument("--ca-file", help="PEM CA bundle for validating the DC certificate")
+    args = parser.parse_args()
+    identity, _, host = args.target.rpartition("@")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", host) or not args.base_dn.strip():
+        parser.error("a DC hostname and a nonempty --base-dn are required")
+    if args.k:
+        if identity:
+            parser.error("with -k, supply only the DC FQDN; the cache selects the identity")
+        auth = {"authentication": SASL, "sasl_mechanism": GSSAPI}
+    else:
+        domain, _, username = identity.partition("/")
+        if not domain or not username:
+            parser.error("use DOMAIN/user@dc.example.com or -k dc.example.com")
+        auth = {"authentication": SIMPLE, "user": f"{username}@{domain}"}
+
+    try:
+        if not args.k:
+            auth["password"] = getpass("Password: ")
+            if not auth["password"]:
+                parser.error("the password must be nonempty")
+        server = Server(
+            host, port=636, use_ssl=True, get_info=NONE, connect_timeout=10,
+            tls=Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=args.ca_file),
+        )
+        with Connection(
+            server, auto_referrals=False, auto_range=False, return_empty_attributes=False,
+            raise_exceptions=True, read_only=True, receive_timeout=30, **auth,
+        ) as connection:
+            audit(connection, args.base_dn)
+    except (LDAPException, OSError, ValueError, ImportError, EOFError) as error:
+        print(f"findreadablepy: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

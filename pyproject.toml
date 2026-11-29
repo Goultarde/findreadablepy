@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "findreadablepy"
+version = "0.1.0"
+description = "Audit the names of LDAP attributes returned by Active Directory"
+requires-python = ">=3.10"
+dependencies = ["ldap3>=2.9.1"]
+
+[project.optional-dependencies]
+kerberos = ["gssapi"]
+
+[project.scripts]
+findreadablepy = "findreadablepy:main"
+
+[tool.setuptools]
+py-modules = ["findreadablepy"]
