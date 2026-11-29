@@ -76,10 +76,10 @@ L’absence d’un nom ne prouve pas que l’accès est interdit.
 utilise cette adresse de connexion par défaut ou l’adresse du nom fourni
 avec `--kdc-host`, résolu par le même serveur DNS.
 
-`--show-accounts` affiche les DN des comptes et ordinateurs sous chaque
-attribut signalé. Sans cette option, le rapport affiche les compteurs.
+Les DN des comptes et ordinateurs s’affichent sous chaque attribut signalé.
+Utiliser `--no-show-accounts` pour afficher uniquement les compteurs.
 Le terminal affiche le tableau en couleur. `NO_COLOR=1` désactive les couleurs.
 
 ```sh
-findreadable dc01.example.com -k -u auditor --dns-server 192.0.2.53 --show-accounts
+findreadable dc01.example.com -k -u auditor --dns-server 192.0.2.53
 ```

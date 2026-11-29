@@ -26,7 +26,7 @@ class AuditTest(unittest.TestCase):
 
         output = io.StringIO()
         with redirect_stdout(output):
-            audit(connection, "OU=Audit,DC=example,DC=com", show_accounts=True)
+            audit(connection, "OU=Audit,DC=example,DC=com")
 
         self.assertEqual(search.call_args.args[0], "OU=Audit,DC=example,DC=com")
         self.assertTrue(search.call_args.kwargs["types_only"])
@@ -196,5 +196,18 @@ class AuditTest(unittest.TestCase):
         lookup.resolve.assert_called_once_with("dc01.example.com", "A", search=False)
         run_audit.assert_called_once_with(
             "dc01.example.com", "192.0.2.10", None, None, None, None, "192.0.2.10",
-            show_accounts=False,
+            show_accounts=True,
         )
+
+
+    def test_no_show_accounts_passes_counts_only_to_audit(self):
+        argv = ["findreadable", "example.com/auditor@dc01.example.com", "--no-show-accounts"]
+        with (
+            patch("sys.argv", argv),
+            patch("findreadable.getpass", return_value="test"),
+            patch("findreadable.Connection"),
+            patch("findreadable.audit") as run_audit,
+        ):
+            self.assertEqual(main(), 0)
+
+        self.assertFalse(run_audit.call_args.kwargs["show_accounts"])

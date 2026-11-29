@@ -23,7 +23,7 @@ def entries(responses):
     return (entry["raw_attributes"] for entry in responses if entry["type"] == "searchResEntry")
 
 
-def audit(connection, base_dn, search=None, *, show_accounts=False):
+def audit(connection, base_dn, search=None, *, show_accounts=True):
     contexts = ["schemaNamingContext"]
     if base_dn is None:
         contexts.append("defaultNamingContext")
@@ -118,7 +118,7 @@ def impacket_search(connection, base, filter_, *, attributes, paged_size=200,
             }
 
 
-def audit_kerberos(host, dc_ip, base_dn, domain, username, password, kdc_host, *, show_accounts=False):
+def audit_kerberos(host, dc_ip, base_dn, domain, username, password, kdc_host, *, show_accounts=True):
     from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
 
     cache = os.environ.get("KRB5CCNAME")
@@ -196,7 +196,10 @@ def main():
     parser.add_argument("target", nargs="?", help="DC FQDN, or DOMAIN/user[@DC] for password auth")
     parser.add_argument("--dc-host", help="DC hostname used for LDAPS and Kerberos")
     parser.add_argument("--dns-server", type=ip_address, help="DNS server address for resolving the DC and KDC")
-    parser.add_argument("--show-accounts", action="store_true", help="show object DNs for each finding")
+    parser.add_argument(
+        "--show-accounts", action=argparse.BooleanOptionalAction, default=True,
+        help="show object DNs for each finding (default: enabled)",
+    )
     parser.add_argument("--dc-ip", type=ip_address, help="IPv4 or IPv6 address to connect to")
     parser.add_argument("--base-dn", help="LDAP subtree to audit (default: AD default naming context)")
     parser.add_argument("-d", "--domain", help="account domain or Kerberos realm")
