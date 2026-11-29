@@ -45,6 +45,10 @@ des tickets Kerberos avec un mot de passe saisi de façon masquée.
 findreadable -k 'EXAMPLE.COM/auditor' --dc-host dc01.example.com --ca-file ad-ca.pem
 ```
 
+Avec `--dc-host`, la forme `REALM/utilisateur:mot_de_passe` fonctionne
+aussi. Le mot de passe peut alors apparaître dans les arguments du processus.
+La saisie masquée évite cette exposition.
+
 Le domaine fourni avec le compte doit être le realm Kerberos. La résolution
 du KDC suit la configuration Kerberos du système (`KRB5_CONFIG`). `--dc-ip`
 fixe l’adresse de connexion LDAP. Sans `-k`, le mode mot de passe utilise

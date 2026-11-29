@@ -99,6 +99,11 @@ def main():
     parser.add_argument("--ca-file", help="PEM CA bundle for validating the DC certificate")
     args = parser.parse_args()
     target = args.target or ""
+    inline_password = None
+    account, colon, password = target.partition(":")
+    if args.dc_host is not None and colon and "/" in account and "@" not in account:
+        target = account
+        inline_password = password
     identity, separator, host = target.rpartition("@")
     if not separator:
         if args.k and "/" not in target:
@@ -115,7 +120,7 @@ def main():
         parser.error("--base-dn must be nonempty")
     domain, _, username = identity.partition("/")
     if (identity or not args.k) and (not domain or not username or ":" in username):
-        parser.error("use DOMAIN/user[@DC] and enter the password at the prompt")
+        parser.error("use DOMAIN/user[@DC], or DOMAIN/user:password with --dc-host")
 
     errors = (LDAPException, OSError, ValueError, ImportError, EOFError)
     try:
@@ -128,7 +133,7 @@ def main():
             auth = {"authentication": SIMPLE, "user": f"{username}@{domain}"}
 
         if identity:
-            password = getpass("Password: ")
+            password = inline_password if inline_password is not None else getpass("Password: ")
             if not password:
                 parser.error("the password must be nonempty")
             if args.k:

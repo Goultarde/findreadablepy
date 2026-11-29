@@ -68,18 +68,23 @@ class AuditTest(unittest.TestCase):
 
     @unittest.skipUnless(find_spec("gssapi"), "requires the kerberos extra")
     def test_kerberos_password_supplies_initiator_credentials_to_ldap(self):
-        argv = ["findreadable", "-k", "example.com/auditor", "--dc-host", "dc01.example.com"]
-        with (
-            patch("sys.argv", argv),
-            patch("findreadable.getpass", return_value="test"),
-            patch("gssapi.raw.acquire_cred_with_password") as acquire,
-            patch("findreadable.Connection") as bind,
-            patch("findreadable.audit"),
-        ):
-            self.assertEqual(main(), 0)
+        for account in ("example.com/auditor", "example.com/auditor:test@value:1"):
+            with self.subTest(account=account):
+                argv = ["findreadable", "-k", account, "--dc-host", "dc01.example.com"]
+                with (
+                    patch("sys.argv", argv),
+                    patch("findreadable.getpass", return_value="test") as prompt,
+                    patch("gssapi.raw.acquire_cred_with_password") as acquire,
+                    patch("findreadable.Connection") as bind,
+                    patch("findreadable.audit"),
+                ):
+                    self.assertEqual(main(), 0)
 
-        principal, password = acquire.call_args.args
-        self.assertEqual(str(principal), "auditor@EXAMPLE.COM")
-        self.assertEqual(password, b"test")
-        self.assertEqual(bind.call_args.kwargs["sasl_credentials"], (False, None, acquire.return_value.creds))
-        self.assertNotIn("password", bind.call_args.kwargs)
+                principal, password = acquire.call_args.args
+                self.assertEqual(str(principal), "auditor@EXAMPLE.COM")
+                self.assertEqual(password, b"test@value:1" if ":" in account else b"test")
+                self.assertEqual(prompt.called, ":" not in account)
+                self.assertEqual(
+                    bind.call_args.kwargs["sasl_credentials"], (False, None, acquire.return_value.creds),
+                )
+                self.assertNotIn("password", bind.call_args.kwargs)
