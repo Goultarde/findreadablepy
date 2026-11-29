@@ -151,3 +151,26 @@ class AuditTest(unittest.TestCase):
         ])
         self.assertTrue(connection.search.call_args.kwargs["searchControls"])
         self.assertIn("confidential flag set", output.getvalue())
+
+
+    @unittest.skipUnless(find_spec("impacket"), "requires the kerberos extra")
+    def test_kerberos_discovers_domain_from_rootdse_before_bind(self):
+        from impacket.ldap.ldapasn1 import SearchResultEntry
+
+        root = SearchResultEntry()
+        root["attributes"][0]["type"] = "defaultNamingContext"
+        root["attributes"][0]["vals"].setComponents(b"DC=example,DC=com")
+        argv = ["findreadable", "dc01.other.example", "-k", "-u", "auditor", "-p", "test"]
+        with (
+            patch("sys.argv", argv),
+            patch("impacket.ldap.ldap.LDAPConnection") as connect,
+            patch("findreadable.audit"),
+        ):
+            connection = connect.return_value
+            connection.search.return_value = [root]
+            self.assertEqual(main(), 0)
+
+        self.assertEqual(connection.method_calls[0].kwargs["attributes"], ["defaultNamingContext"])
+        connection.kerberosLogin.assert_called_once_with(
+            "auditor", "test", "EXAMPLE.COM", kdcHost=None, useCache=False,
+        )

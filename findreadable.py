@@ -12,6 +12,7 @@ from ipaddress import ip_address
 
 from ldap3 import BASE, GSSAPI, NONE, SASL, SIMPLE, Connection, Server, Tls
 from ldap3.core.exceptions import LDAPException
+from ldap3.utils.dn import parse_dn
 
 CONFIDENTIAL = 0x80
 SENSITIVE_NAME = re.compile(
@@ -115,6 +116,21 @@ def audit_kerberos(host, dc_ip, base_dn, domain, username, password, kdc_host):
     try:
         for scheme in ("ldap", "ldaps"):
             with closing(LDAPConnection(f"{scheme}://{host}", dstIp=dc_ip)) as connection:
+                if username is not None and domain is None:
+                    try:
+                        root = next(entries(impacket_search(
+                            connection, "", "(objectClass=*)", search_scope=BASE,
+                            attributes=["defaultNamingContext"],
+                        )), {})
+                    except LDAPSessionError as error:
+                        raise ValueError("Domain discovery failed. Specify -d with the Kerberos realm.") from error
+                    context = root.get("defaultNamingContext")
+                    if not context:
+                        raise ValueError("RootDSE did not return defaultNamingContext. Specify -d.")
+                    labels = parse_dn(context[0].decode("utf-8"))
+                    if not all(key.casefold() == "dc" for key, _, _ in labels):
+                        raise ValueError("Invalid AD domain naming context. Specify -d.")
+                    domain = ".".join(label for _, label, _ in labels)
                 try:
                     connection.kerberosLogin(
                         username or "", password or "", (domain or "").upper(),
@@ -192,8 +208,9 @@ def main():
     domain, _, username = identity.partition("/") if identity else (args.domain, "", args.username)
     password = args.password if args.password is not None else inline_password
     has_account = bool(identity) or args.domain is not None or args.username is not None
-    if has_account and (not domain or not username or ":" in username):
-        parser.error("supply an account as DOMAIN/user or with both -d and -u")
+    discover_domain = domain is None and kerberos and args.ca_file is None
+    if has_account and (not username or ":" in username or (not domain and not discover_domain)):
+        parser.error("supply an account as DOMAIN/user or with -u and, if required, -d")
     if args.use_kcache and (has_account or password is not None):
         parser.error("--use-kcache selects the account from the cache")
     if not has_account and (not kerberos or password is not None):

@@ -37,13 +37,15 @@ findreadable example.com/auditor --dc-host dc01.example.com --dc-ip 192.0.2.10
 Sans `--base-dn`, l’audit utilise le `defaultNamingContext` annoncé par le
 contrôleur de domaine. Indiquer `--base-dn` pour limiter la recherche à un sous-arbre.
 
-Utiliser `-k` avec `-d` et `-u` pour obtenir les tickets Kerberos à partir
-d’un compte. Le mot de passe est demandé de façon masquée si `-p` est omis.
+Utiliser `-k` avec `-u` pour obtenir les tickets Kerberos à partir d’un
+compte. Avec le transport Kerberos par défaut, si `-d` est omis, le domaine
+est déduit du `defaultNamingContext` du RootDSE avant l’authentification.
+Si le DC ne publie pas cette information, préciser le realm avec `-d`. Le mot de passe est demandé de façon masquée si `-p` est omis.
 Utiliser `--use-kcache` pour sélectionner explicitement le cache courant,
 configurable avec `KRB5CCNAME`. La forme `-k DC` utilise aussi ce cache.
 
 ```sh
-findreadable dc01.example.com -k -d EXAMPLE.COM -u auditor
+findreadable dc01.example.com -k -u auditor
 findreadable dc01.example.com --use-kcache
 ```
 
