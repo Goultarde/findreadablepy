@@ -95,13 +95,13 @@ def main():
     parser.add_argument("--dc-host", help="DC hostname used for LDAPS and Kerberos")
     parser.add_argument("--dc-ip", type=ip_address, help="IPv4 or IPv6 address to connect to")
     parser.add_argument("--base-dn", help="LDAP subtree to audit (default: AD default naming context)")
-    parser.add_argument("-k", action="store_true", help="use the current Kerberos credential cache")
+    parser.add_argument("-k", action="store_true", help="use Kerberos with the current cache or a supplied account")
     parser.add_argument("--ca-file", help="PEM CA bundle for validating the DC certificate")
     args = parser.parse_args()
     target = args.target or ""
     identity, separator, host = target.rpartition("@")
     if not separator:
-        if args.k:
+        if args.k and "/" not in target:
             host = target
         else:
             identity, host = target, ""
@@ -113,15 +113,9 @@ def main():
         parser.error("supply a DC hostname in target or with --dc-host")
     if args.base_dn is not None and not args.base_dn.strip():
         parser.error("--base-dn must be nonempty")
-    if args.k:
-        if identity:
-            parser.error("with -k, supply only the DC FQDN; the cache selects the identity")
-        auth = {"authentication": SASL, "sasl_mechanism": GSSAPI}
-    else:
-        domain, _, username = identity.partition("/")
-        if not domain or not username:
-            parser.error("use DOMAIN/user@dc.example.com or DOMAIN/user with --dc-host")
-        auth = {"authentication": SIMPLE, "user": f"{username}@{domain}"}
+    domain, _, username = identity.partition("/")
+    if (identity or not args.k) and (not domain or not username or ":" in username):
+        parser.error("use DOMAIN/user[@DC] and enter the password at the prompt")
 
     errors = (LDAPException, OSError, ValueError, ImportError, EOFError)
     try:
@@ -129,10 +123,25 @@ def main():
             from gssapi.exceptions import GSSError
 
             errors += (GSSError,)
+            auth = {"authentication": SASL, "sasl_mechanism": GSSAPI}
         else:
-            auth["password"] = getpass("Password: ")
-            if not auth["password"]:
+            auth = {"authentication": SIMPLE, "user": f"{username}@{domain}"}
+
+        if identity:
+            password = getpass("Password: ")
+            if not password:
                 parser.error("the password must be nonempty")
+            if args.k:
+                from gssapi import MechType, Name, NameType
+                from gssapi.raw import acquire_cred_with_password
+
+                principal = Name(f"{username}@{domain.upper()}", NameType.kerberos_principal)
+                credentials = acquire_cred_with_password(
+                    principal, password.encode("utf-8"), mechs=[MechType.kerberos], usage="initiate",
+                )
+                auth["sasl_credentials"] = (False, None, credentials.creds)
+            else:
+                auth["password"] = password
         server_options = {
             "port": 636, "use_ssl": True, "get_info": NONE, "connect_timeout": 10,
             "tls": Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=args.ca_file, sni=host),

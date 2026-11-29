@@ -37,9 +37,18 @@ findreadable example.com/auditor --dc-host dc01.example.com --dc-ip 192.0.2.10
 Sans `--base-dn`, l’audit utilise le `defaultNamingContext` annoncé par le
 contrôleur de domaine. Indiquer `--base-dn` pour limiter la recherche à un sous-arbre.
 
-`-k` utilise le cache Kerberos courant, qui peut être sélectionné avec
-`KRB5CCNAME`. Le mode mot de passe utilise un bind LDAP simple avec un UPN
-et une saisie masquée. LDAPS valide le certificat du contrôleur de domaine
+Avec `-k`, l’outil utilise le cache courant (sélectionnable avec `KRB5CCNAME`)
+si aucun compte n’est précisé. Tu peux aussi fournir un compte pour obtenir
+des tickets Kerberos avec un mot de passe saisi de façon masquée.
+
+```sh
+findreadable -k 'EXAMPLE.COM/auditor' --dc-host dc01.example.com --ca-file ad-ca.pem
+```
+
+Le domaine fourni avec le compte doit être le realm Kerberos. La résolution
+du KDC suit la configuration Kerberos du système (`KRB5_CONFIG`). `--dc-ip`
+fixe l’adresse de connexion LDAP. Sans `-k`, le mode mot de passe utilise
+un bind LDAP simple avec un UPN. LDAPS valide le certificat du contrôleur de domaine
 avec les autorités système ou le fichier PEM fourni via `--ca-file`.
 
 Les recherches du schéma et des objets sont paginées. La recherche d’objets

@@ -1,6 +1,7 @@
 import io
 import unittest
 from contextlib import redirect_stdout
+from importlib.util import find_spec
 from unittest.mock import Mock, patch
 
 from findreadable import audit, main
@@ -63,3 +64,22 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(server.host, "dc01.example.com")
         self.assertEqual(server.tls.sni, "dc01.example.com")
         self.assertEqual(server.candidate_addresses()[0][4], ("192.0.2.10", 636))
+
+
+    @unittest.skipUnless(find_spec("gssapi"), "requires the kerberos extra")
+    def test_kerberos_password_supplies_initiator_credentials_to_ldap(self):
+        argv = ["findreadable", "-k", "example.com/auditor", "--dc-host", "dc01.example.com"]
+        with (
+            patch("sys.argv", argv),
+            patch("findreadable.getpass", return_value="test"),
+            patch("gssapi.raw.acquire_cred_with_password") as acquire,
+            patch("findreadable.Connection") as bind,
+            patch("findreadable.audit"),
+        ):
+            self.assertEqual(main(), 0)
+
+        principal, password = acquire.call_args.args
+        self.assertEqual(str(principal), "auditor@EXAMPLE.COM")
+        self.assertEqual(password, b"test")
+        self.assertEqual(bind.call_args.kwargs["sasl_credentials"], (False, None, acquire.return_value.creds))
+        self.assertNotIn("password", bind.call_args.kwargs)
