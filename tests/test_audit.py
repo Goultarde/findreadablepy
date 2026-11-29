@@ -32,10 +32,11 @@ class AuditTest(unittest.TestCase):
         self.assertTrue(search.call_args.kwargs["types_only"])
         self.assertFalse(search.call_args_list[0].kwargs.get("types_only", False))
         self.assertIn("Entries returned: 2", output.getvalue())
-        self.assertIn("  CN=Auditor,DC=example,DC=com", output.getvalue())
-        self.assertRegex(output.getvalue(), r"privateField\s+2  confidential flag set")
-        self.assertRegex(output.getvalue(), r"pwdLastSet\s+1  sensitive name match")
-        self.assertRegex(output.getvalue(), r"unknownField\s+1  schema definition unavailable")
+        self.assertIn("  - CN=Auditor,DC=example,DC=com", output.getvalue())
+        self.assertRegex(output.getvalue(), r"privateField\s+2\n")
+        self.assertNotIn("pwdLastSet", output.getvalue())
+        self.assertNotIn("unknownField", output.getvalue())
+        self.assertNotIn("\033[", output.getvalue())
 
 
     def test_default_base_dn_comes_from_rootdse(self):
@@ -152,7 +153,7 @@ class AuditTest(unittest.TestCase):
             False, False, True,
         ])
         self.assertTrue(connection.search.call_args.kwargs["searchControls"])
-        self.assertIn("confidential flag set", output.getvalue())
+        self.assertIn("Confidential attribute names returned: 1", output.getvalue())
 
 
     @unittest.skipUnless(find_spec("impacket"), "requires the kerberos extra")

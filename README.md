@@ -1,9 +1,9 @@
 # findreadablepy
 
 Audit défensif des noms d’attributs LDAP renvoyés par Active Directory dans le
-domaine par défaut ou dans un sous-arbre choisi. Le rapport compte les entrées par attribut et indique le
-bit confidentiel du schéma (`searchFlags & 0x80`), les correspondances par nom
-et les définitions de schéma manquantes.
+domaine par défaut ou dans un sous-arbre choisi. Le rapport liste les attributs
+renvoyés dont le bit confidentiel du schéma est activé (`searchFlags & 0x80`)
+et compte les entrées par attribut.
 
 ## Installation
 
@@ -78,6 +78,7 @@ avec `--kdc-host`, résolu par le même serveur DNS.
 
 `--show-accounts` affiche les DN des comptes et ordinateurs sous chaque
 attribut signalé. Sans cette option, le rapport affiche les compteurs.
+Le terminal affiche le tableau en couleur. `NO_COLOR=1` désactive les couleurs.
 
 ```sh
 findreadable dc01.example.com -k -u auditor --dns-server 192.0.2.53 --show-accounts

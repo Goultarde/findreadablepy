@@ -17,9 +17,6 @@ from ldap3.core.exceptions import LDAPException
 from ldap3.utils.dn import parse_dn
 
 CONFIDENTIAL = 0x80
-SENSITIVE_NAME = re.compile(
-    r"pass|pwd|secret|key|cred|laps|dpapi|roaming|cert|crypt|token|supplemental", re.I
-)
 
 
 def entries(responses):
@@ -58,7 +55,6 @@ def audit(connection, base_dn, search=None, *, show_accounts=False):
         raise ValueError("The directory returned no attribute schema definitions.")
 
     seen = Counter()
-    names = {}
     accounts = defaultdict(list)
     total = 0
     for entry in search(
@@ -68,29 +64,35 @@ def audit(connection, base_dn, search=None, *, show_accounts=False):
         if entry["type"] != "searchResEntry":
             continue
         total += 1
-        attribute_names = (name.split(";", 1)[0] for name in entry["raw_attributes"])
-        per_entry = {name.casefold(): name for name in attribute_names}
+        per_entry = {name.split(";", 1)[0].casefold() for name in entry["raw_attributes"]}
+        seen.update(per_entry)
         if show_accounts:
-            for name in per_entry:
-                accounts[name].append(entry["dn"])
-        seen.update(per_entry.keys())
-        names.update(per_entry)
+            for key in per_entry:
+                if schema.get(key, ("", 0))[1] & CONFIDENTIAL:
+                    accounts[key].append(entry["dn"])
 
+    findings = [
+        (name, seen[key], accounts.get(key, ()))
+        for key, (name, flags) in sorted(schema.items())
+        if flags & CONFIDENTIAL and key in seen
+    ]
     print(f"Entries returned: {total} | Distinct attribute names: {len(seen)}")
-    print(f"{'ATTRIBUTE':<38} {'ENTRIES':>8}  FINDING")
-    for key, count in sorted(seen.items()):
-        name, flags = schema.get(key, (names[key], None))
-        if flags is None:
-            finding = "schema definition unavailable"
-        elif flags & CONFIDENTIAL:
-            finding = "confidential flag set"
-        elif SENSITIVE_NAME.search(name):
-            finding = "sensitive name match"
-        else:
-            continue
-        print(f"{name:<38} {count:>8}  {finding}")
-        for dn in sorted(accounts.get(key, ())):
-            print(f"  {dn}")
+    print(f"Confidential attribute names returned: {len(findings)}")
+    if not findings:
+        return
+
+    width = max(len(name) for name, _, _ in findings)
+    width = max(width, len("ATTRIBUTE"))
+    header = f"{'ATTRIBUTE':<{width}}  {'ENTRIES':>8}"
+    color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+    print()
+    print(f"\033[1m{header}\033[0m" if color else header)
+    print("-" * len(header))
+    for name, count, dns in findings:
+        row = f"{name:<{width}}  {count:>8}"
+        print(f"\033[33m{row}\033[0m" if color else row)
+        for dn in sorted(dns):
+            print(f"  - {dn}")
 
 
 def impacket_search(connection, base, filter_, *, attributes, paged_size=200,
