@@ -1,9 +1,9 @@
 import io
 import unittest
 from contextlib import redirect_stdout
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from findreadable import audit
+from findreadable import audit, main
 
 
 def entry(**attrs):
@@ -48,3 +48,18 @@ class AuditTest(unittest.TestCase):
 
         self.assertIn("defaultNamingContext", connection.search.call_args.kwargs["attributes"])
         self.assertEqual(search.call_args.args[0], "DC=example,DC=com")
+
+
+    def test_dc_ip_pins_socket_address_without_changing_server_identity(self):
+        argv = [
+            "findreadable", "example.com/auditor",
+            "--dc-host", "dc01.example.com", "--dc-ip", "192.0.2.10",
+        ]
+        with patch("sys.argv", argv), patch("findreadable.getpass", return_value="test"), \
+                patch("findreadable.Connection") as bind, patch("findreadable.audit"):
+            self.assertEqual(main(), 0)
+
+        server = bind.call_args.args[0]
+        self.assertEqual(server.host, "dc01.example.com")
+        self.assertEqual(server.tls.sni, "dc01.example.com")
+        self.assertEqual(server.candidate_addresses()[0][4], ("192.0.2.10", 636))

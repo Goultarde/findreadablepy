@@ -25,6 +25,15 @@ findreadable 'example.com/auditor@dc01.example.com' \
   --base-dn 'OU=Audit,DC=example,DC=com' --ca-file ad-ca.pem
 ```
 
+`--dc-host` permet de donner le nom du contrôleur séparément. Tu peux
+ajouter `--dc-ip` pour fixer l’adresse de connexion tout en conservant
+le nom DNS pour Kerberos et la validation du certificat LDAPS.
+
+```sh
+findreadable -k --dc-host dc01.example.com --dc-ip 192.0.2.10 --ca-file ad-ca.pem
+findreadable example.com/auditor --dc-host dc01.example.com --dc-ip 192.0.2.10
+```
+
 Sans `--base-dn`, l’audit utilise le `defaultNamingContext` annoncé par le
 contrôleur de domaine. Indiquer `--base-dn` pour limiter la recherche à un sous-arbre.
 
