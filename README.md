@@ -8,7 +8,7 @@ et les définitions de schéma manquantes.
 ## Installation
 
 ```sh
-pipx install 'findreadablepy[kerberos] @ git+https://github.com/Goultarde/findreadablepy.git'
+pipx install 'findreadablepy[kerberos] @ git+ssh://git@github.com/Goultarde/findreadablepy.git'
 ```
 
 Pour un dépôt privé, Git doit disposer d’un accès au dépôt. Sur Debian ou

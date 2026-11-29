@@ -83,8 +83,13 @@ def main():
             parser.error("use DOMAIN/user@dc.example.com or -k dc.example.com")
         auth = {"authentication": SIMPLE, "user": f"{username}@{domain}"}
 
+    errors = (LDAPException, OSError, ValueError, ImportError, EOFError)
     try:
-        if not args.k:
+        if args.k:
+            from gssapi.exceptions import GSSError
+
+            errors += (GSSError,)
+        else:
             auth["password"] = getpass("Password: ")
             if not auth["password"]:
                 parser.error("the password must be nonempty")
@@ -97,7 +102,7 @@ def main():
             raise_exceptions=True, read_only=True, receive_timeout=30, **auth,
         ) as connection:
             audit(connection, args.base_dn)
-    except (LDAPException, OSError, ValueError, ImportError, EOFError) as error:
+    except errors as error:
         print(f"findreadablepy: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
