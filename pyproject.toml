@@ -13,7 +13,7 @@ dependencies = ["ldap3>=2.9.1"]
 kerberos = ["gssapi"]
 
 [project.scripts]
-findreadablepy = "findreadablepy:main"
+findreadablepy = "findreadable:main"
 
 [tool.setuptools]
-py-modules = ["findreadablepy"]
+py-modules = ["findreadable"]

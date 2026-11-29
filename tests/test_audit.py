@@ -3,7 +3,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import Mock
 
-from findreadablepy import audit
+from findreadable import audit
 
 
 def entry(**attrs):
