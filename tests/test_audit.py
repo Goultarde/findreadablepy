@@ -8,8 +8,8 @@ from unittest.mock import Mock, patch
 from findreadable import audit, main
 
 
-def entry(**attrs):
-    return {"type": "searchResEntry", "raw_attributes": attrs}
+def entry(dn="", **attrs):
+    return {"type": "searchResEntry", "raw_attributes": attrs, "dn": dn}
 
 
 class AuditTest(unittest.TestCase):
@@ -20,18 +20,19 @@ class AuditTest(unittest.TestCase):
         search.side_effect = [
             [entry(lDAPDisplayName=[b"privateField"], searchFlags=[b"129"]),
              entry(lDAPDisplayName=[b"pwdLastSet"], searchFlags=[b"0"])],
-            [entry(PRIVATEFIELD=[], **{"privateField;range=0-*": []}, pwdLastSet=[]),
-             entry(privateField=[], unknownField=[])],
+            [entry(dn="CN=Auditor,DC=example,DC=com", PRIVATEFIELD=[], **{"privateField;range=0-*": []}, pwdLastSet=[]),
+             entry(dn="CN=Computer,DC=example,DC=com", privateField=[], unknownField=[])],
         ]
 
         output = io.StringIO()
         with redirect_stdout(output):
-            audit(connection, "OU=Audit,DC=example,DC=com")
+            audit(connection, "OU=Audit,DC=example,DC=com", show_accounts=True)
 
         self.assertEqual(search.call_args.args[0], "OU=Audit,DC=example,DC=com")
         self.assertTrue(search.call_args.kwargs["types_only"])
         self.assertFalse(search.call_args_list[0].kwargs.get("types_only", False))
         self.assertIn("Entries returned: 2", output.getvalue())
+        self.assertIn("  CN=Auditor,DC=example,DC=com", output.getvalue())
         self.assertRegex(output.getvalue(), r"privateField\s+2  confidential flag set")
         self.assertRegex(output.getvalue(), r"pwdLastSet\s+1  sensitive name match")
         self.assertRegex(output.getvalue(), r"unknownField\s+1  schema definition unavailable")
@@ -123,6 +124,7 @@ class AuditTest(unittest.TestCase):
 
         def result(**attributes):
             row = SearchResultEntry()
+            row["objectName"] = ""
             for index, (name, values) in enumerate(attributes.items()):
                 row["attributes"][index]["type"] = name
                 row["attributes"][index]["vals"].setComponents(*values)
@@ -158,6 +160,7 @@ class AuditTest(unittest.TestCase):
         from impacket.ldap.ldapasn1 import SearchResultEntry
 
         root = SearchResultEntry()
+        root["objectName"] = ""
         root["attributes"][0]["type"] = "defaultNamingContext"
         root["attributes"][0]["vals"].setComponents(b"DC=example,DC=com")
         argv = ["findreadable", "dc01.other.example", "-k", "-u", "auditor", "-p", "test"]
@@ -173,4 +176,24 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(connection.method_calls[0].kwargs["attributes"], ["defaultNamingContext"])
         connection.kerberosLogin.assert_called_once_with(
             "auditor", "test", "EXAMPLE.COM", kdcHost=None, useCache=False,
+        )
+
+
+    @unittest.skipUnless(find_spec("impacket"), "requires the kerberos extra")
+    def test_dns_server_resolves_connection_address_without_changing_dc_name(self):
+        argv = ["findreadable", "dc01.example.com", "--use-kcache", "--dns-server", "192.0.2.53"]
+        with (
+            patch("sys.argv", argv),
+            patch("findreadable.Resolver") as resolver,
+            patch("findreadable.audit_kerberos") as run_audit,
+        ):
+            lookup = resolver.return_value
+            lookup.resolve.return_value = [Mock(address="192.0.2.10")]
+            self.assertEqual(main(), 0)
+
+        self.assertEqual(lookup.nameservers, ["192.0.2.53"])
+        lookup.resolve.assert_called_once_with("dc01.example.com", "A", search=False)
+        run_audit.assert_called_once_with(
+            "dc01.example.com", "192.0.2.10", None, None, None, None, "192.0.2.10",
+            show_accounts=False,
         )

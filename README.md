@@ -69,3 +69,16 @@ Les recherches du schéma et des objets sont paginées. La recherche d’objets
 demande uniquement les noms des attributs avec `typesOnly=True`. Un nom
 renvoyé ne prouve ni la réception d’une valeur ni une erreur de délégation.
 L’absence d’un nom ne prouve pas que l’accès est interdit.
+
+
+`--dns-server IP` résout le nom du DC avec le serveur DNS indiqué.
+`--dc-ip` reste prioritaire pour la connexion LDAP. Avec Impacket, le KDC
+utilise cette adresse de connexion par défaut ou l’adresse du nom fourni
+avec `--kdc-host`, résolu par le même serveur DNS.
+
+`--show-accounts` affiche les DN des comptes et ordinateurs sous chaque
+attribut signalé. Sans cette option, le rapport affiche les compteurs.
+
+```sh
+findreadable dc01.example.com -k -u auditor --dns-server 192.0.2.53 --show-accounts
+```

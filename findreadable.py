@@ -4,12 +4,14 @@ import re
 import socket
 import ssl
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
 from functools import partial
 from getpass import getpass
 from ipaddress import ip_address
 
+from dns.exception import DNSException
+from dns.resolver import NoAnswer, Resolver
 from ldap3 import BASE, GSSAPI, NONE, SASL, SIMPLE, Connection, Server, Tls
 from ldap3.core.exceptions import LDAPException
 from ldap3.utils.dn import parse_dn
@@ -24,7 +26,7 @@ def entries(responses):
     return (entry["raw_attributes"] for entry in responses if entry["type"] == "searchResEntry")
 
 
-def audit(connection, base_dn, search=None):
+def audit(connection, base_dn, search=None, *, show_accounts=False):
     contexts = ["schemaNamingContext"]
     if base_dn is None:
         contexts.append("defaultNamingContext")
@@ -57,13 +59,20 @@ def audit(connection, base_dn, search=None):
 
     seen = Counter()
     names = {}
+    accounts = defaultdict(list)
     total = 0
-    for attrs in entries(search(
+    for entry in search(
         base_dn, "(|(objectClass=user)(objectClass=computer))", attributes=["*"],
         types_only=True, paged_size=200, paged_criticality=True,
-    )):
+    ):
+        if entry["type"] != "searchResEntry":
+            continue
         total += 1
-        per_entry = {name.split(";", 1)[0].casefold(): name.split(";", 1)[0] for name in attrs}
+        attribute_names = (name.split(";", 1)[0] for name in entry["raw_attributes"])
+        per_entry = {name.casefold(): name for name in attribute_names}
+        if show_accounts:
+            for name in per_entry:
+                accounts[name].append(entry["dn"])
         seen.update(per_entry.keys())
         names.update(per_entry)
 
@@ -80,6 +89,8 @@ def audit(connection, base_dn, search=None):
         else:
             continue
         print(f"{name:<38} {count:>8}  {finding}")
+        for dn in sorted(accounts.get(key, ())):
+            print(f"  {dn}")
 
 
 def impacket_search(connection, base, filter_, *, attributes, paged_size=200,
@@ -97,6 +108,7 @@ def impacket_search(connection, base, filter_, *, attributes, paged_size=200,
         if isinstance(result, SearchResultEntry):
             yield {
                 "type": "searchResEntry",
+                "dn": str(result["objectName"]),
                 "raw_attributes": {
                     str(attribute["type"]): [value.asOctets() for value in attribute["vals"]]
                     for attribute in result["attributes"]
@@ -104,7 +116,7 @@ def impacket_search(connection, base, filter_, *, attributes, paged_size=200,
             }
 
 
-def audit_kerberos(host, dc_ip, base_dn, domain, username, password, kdc_host):
+def audit_kerberos(host, dc_ip, base_dn, domain, username, password, kdc_host, *, show_accounts=False):
     from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
 
     cache = os.environ.get("KRB5CCNAME")
@@ -140,7 +152,7 @@ def audit_kerberos(host, dc_ip, base_dn, domain, username, password, kdc_host):
                     if scheme == "ldap" and "strongerAuthRequired" in str(error):
                         continue
                     raise
-                audit(connection, base_dn, search=partial(impacket_search, connection))
+                audit(connection, base_dn, search=partial(impacket_search, connection), show_accounts=show_accounts)
                 return
     finally:
         if use_cache:
@@ -163,10 +175,26 @@ class PinnedAddressServer(Server):
         return self._pinned_addresses
 
 
+def resolve_address(host, dns_server):
+    try:
+        return str(ip_address(host))
+    except ValueError:
+        resolver = Resolver(configure=False)
+        resolver.nameservers = [str(dns_server)]
+        for record_type in ("A", "AAAA"):
+            try:
+                return resolver.resolve(host, record_type, search=False)[0].address
+            except NoAnswer:
+                continue
+        raise ValueError(f"No A or AAAA record for {host} on DNS server {dns_server}.")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Audit attribute names returned by Active Directory.")
     parser.add_argument("target", nargs="?", help="DC FQDN, or DOMAIN/user[@DC] for password auth")
     parser.add_argument("--dc-host", help="DC hostname used for LDAPS and Kerberos")
+    parser.add_argument("--dns-server", type=ip_address, help="DNS server address for resolving the DC and KDC")
+    parser.add_argument("--show-accounts", action="store_true", help="show object DNs for each finding")
     parser.add_argument("--dc-ip", type=ip_address, help="IPv4 or IPv6 address to connect to")
     parser.add_argument("--base-dn", help="LDAP subtree to audit (default: AD default naming context)")
     parser.add_argument("-d", "--domain", help="account domain or Kerberos realm")
@@ -216,8 +244,14 @@ def main():
     if not has_account and (not kerberos or password is not None):
         parser.error("supply an account with -d and -u or select the Kerberos cache")
 
-    errors = (LDAPException, OSError, ValueError, ImportError, EOFError)
+    errors = (DNSException, LDAPException, OSError, ValueError, ImportError, EOFError)
     try:
+        dc_ip = str(args.dc_ip) if args.dc_ip is not None else None
+        kdc_host = args.kdc_host
+        if args.dns_server is not None:
+            dc_ip = dc_ip or resolve_address(host, args.dns_server)
+            if kerberos and args.ca_file is None:
+                kdc_host = resolve_address(kdc_host, args.dns_server) if kdc_host else dc_ip
         if has_account and password is None:
             password = getpass("Password: ")
         if has_account and not password:
@@ -228,8 +262,8 @@ def main():
 
             errors += (KerberosError, LDAPSessionError)
             audit_kerberos(
-                host, str(args.dc_ip) if args.dc_ip is not None else None, args.base_dn,
-                domain, username, password, args.kdc_host,
+                host, dc_ip, args.base_dn, domain, username, password, kdc_host,
+                show_accounts=args.show_accounts,
             )
             return 0
         if kerberos:
@@ -259,15 +293,15 @@ def main():
                 ca_certs_file=args.ca_file, sni=host,
             ),
         }
-        if args.dc_ip is None:
+        if dc_ip is None:
             server = Server(host, **server_options)
         else:
-            server = PinnedAddressServer(host, str(args.dc_ip), **server_options)
+            server = PinnedAddressServer(host, dc_ip, **server_options)
         with Connection(
             server, auto_referrals=False, auto_range=False, return_empty_attributes=False,
             raise_exceptions=True, read_only=True, receive_timeout=30, **auth,
         ) as connection:
-            audit(connection, args.base_dn)
+            audit(connection, args.base_dn, show_accounts=args.show_accounts)
     except errors as error:
         print(f"findreadable: {error}", file=sys.stderr)
         return 1
