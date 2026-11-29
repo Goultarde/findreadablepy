@@ -77,7 +77,7 @@ utilise cette adresse de connexion par défaut ou l’adresse du nom fourni
 avec `--kdc-host`, résolu par le même serveur DNS.
 
 Les DN des comptes et ordinateurs s’affichent sous chaque attribut signalé.
-Utiliser `--no-show-accounts` pour afficher uniquement les compteurs.
+Utiliser `--no-account` pour afficher uniquement les compteurs.
 Le terminal affiche le tableau en couleur. `NO_COLOR=1` désactive les couleurs.
 
 ```sh

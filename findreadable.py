@@ -197,8 +197,8 @@ def main():
     parser.add_argument("--dc-host", help="DC hostname used for LDAPS and Kerberos")
     parser.add_argument("--dns-server", type=ip_address, help="DNS server address for resolving the DC and KDC")
     parser.add_argument(
-        "--show-accounts", action=argparse.BooleanOptionalAction, default=True,
-        help="show object DNs for each finding (default: enabled)",
+        "--no-account", dest="show_accounts", action="store_false",
+        help="show counts only, without object DNs",
     )
     parser.add_argument("--dc-ip", type=ip_address, help="IPv4 or IPv6 address to connect to")
     parser.add_argument("--base-dn", help="LDAP subtree to audit (default: AD default naming context)")

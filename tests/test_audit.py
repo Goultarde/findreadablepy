@@ -200,8 +200,8 @@ class AuditTest(unittest.TestCase):
         )
 
 
-    def test_no_show_accounts_passes_counts_only_to_audit(self):
-        argv = ["findreadable", "example.com/auditor@dc01.example.com", "--no-show-accounts"]
+    def test_no_account_passes_counts_only_to_audit(self):
+        argv = ["findreadable", "example.com/auditor@dc01.example.com", "--no-account"]
         with (
             patch("sys.argv", argv),
             patch("findreadable.getpass", return_value="test"),
