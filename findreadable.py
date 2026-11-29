@@ -101,8 +101,11 @@ def main():
     parser.add_argument("-k", action="store_true", help="use Kerberos authentication")
     parser.add_argument("--use-kcache", action="store_true", help="use the Kerberos cache selected by KRB5CCNAME")
     parser.add_argument("--ca-file", help="PEM CA bundle for validating the DC certificate")
+    parser.add_argument("--insecure", action="store_true", help="skip LDAPS certificate verification with Kerberos")
     args = parser.parse_args()
     kerberos = args.k or args.use_kcache
+    if args.insecure and (not kerberos or args.ca_file is not None):
+        parser.error("--insecure requires Kerberos and cannot be combined with --ca-file")
     target = args.target or ""
     inline_password = None
     account, colon, password = target.partition(":")
@@ -166,7 +169,10 @@ def main():
                 auth["password"] = password
         server_options = {
             "port": 636, "use_ssl": True, "get_info": NONE, "connect_timeout": 10,
-            "tls": Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=args.ca_file, sni=host),
+            "tls": Tls(
+                validate=ssl.CERT_NONE if args.insecure else ssl.CERT_REQUIRED,
+                ca_certs_file=args.ca_file, sni=host,
+            ),
         }
         if args.dc_ip is None:
             server = Server(host, **server_options)

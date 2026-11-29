@@ -1,4 +1,5 @@
 import io
+import ssl
 import unittest
 from contextlib import redirect_stdout
 from importlib.util import find_spec
@@ -92,7 +93,7 @@ class AuditTest(unittest.TestCase):
 
     @unittest.skipUnless(find_spec("gssapi"), "requires the kerberos extra")
     def test_netexec_style_kerberos_options_select_password_or_cache(self):
-        for options in (["-k", "-d", "example.com", "-u", "auditor", "-p", "test"], ["--use-kcache"]):
+        for options in (["-k", "-d", "example.com", "-u", "auditor", "-p", "test"], ["--use-kcache", "--insecure"]):
             with self.subTest(options=options):
                 with (
                     patch("sys.argv", ["findreadable", "dc01.example.com", *options]),
@@ -103,6 +104,10 @@ class AuditTest(unittest.TestCase):
                 ):
                     self.assertEqual(main(), 0)
                 prompt.assert_not_called()
+                self.assertEqual(
+                    bind.call_args.args[0].tls.validate,
+                    ssl.CERT_NONE if "--insecure" in options else ssl.CERT_REQUIRED,
+                )
                 if "-p" in options:
                     self.assertEqual(acquire.call_args.args[1], b"test")
                     self.assertIn("sasl_credentials", bind.call_args.kwargs)

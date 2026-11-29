@@ -61,3 +61,8 @@ Les recherches du schéma et des objets sont paginées. La recherche d’objets
 demande uniquement les noms des attributs avec `typesOnly=True`. Un nom
 renvoyé ne prouve ni la réception d’une valeur ni une erreur de délégation.
 L’absence d’un nom ne prouve pas que l’accès est interdit.
+
+
+En Kerberos, `--insecure` permet d’utiliser LDAPS sans vérifier le certificat
+du DC. La connexion reste chiffrée, mais le certificat n’authentifie plus
+le serveur. Utiliser `--ca-file` pour vérifier le certificat avec la CA du labo.
