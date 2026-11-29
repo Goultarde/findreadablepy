@@ -19,11 +19,19 @@ def entries(responses):
 
 
 def audit(connection, base_dn):
-    connection.search("", "(objectClass=*)", search_scope=BASE, attributes=["schemaNamingContext"])
+    contexts = ["schemaNamingContext"]
+    if base_dn is None:
+        contexts.append("defaultNamingContext")
+    connection.search("", "(objectClass=*)", search_scope=BASE, attributes=contexts)
     root = next(entries(connection.response), {})
     if not root.get("schemaNamingContext"):
         raise ValueError("RootDSE did not return schemaNamingContext.")
     schema_dn = root["schemaNamingContext"][0].decode("utf-8")
+    if base_dn is None:
+        defaults = root.get("defaultNamingContext")
+        if not defaults or not defaults[0].strip():
+            raise ValueError("RootDSE did not return defaultNamingContext. Specify --base-dn.")
+        base_dn = defaults[0].decode("utf-8")
 
     search = connection.extend.standard.paged_search
     schema = {}
@@ -66,13 +74,15 @@ def audit(connection, base_dn):
 def main():
     parser = argparse.ArgumentParser(description="Audit AD attribute names returned over LDAPS.")
     parser.add_argument("target", help="DC FQDN, or DOMAIN/user@dc.example.com for password auth")
-    parser.add_argument("--base-dn", required=True, help="LDAP subtree to audit")
+    parser.add_argument("--base-dn", help="LDAP subtree to audit (default: AD default naming context)")
     parser.add_argument("-k", action="store_true", help="use the current Kerberos credential cache")
     parser.add_argument("--ca-file", help="PEM CA bundle for validating the DC certificate")
     args = parser.parse_args()
     identity, _, host = args.target.rpartition("@")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", host) or not args.base_dn.strip():
-        parser.error("a DC hostname and a nonempty --base-dn are required")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", host):
+        parser.error("a DC hostname is required")
+    if args.base_dn is not None and not args.base_dn.strip():
+        parser.error("--base-dn must be nonempty")
     if args.k:
         if identity:
             parser.error("with -k, supply only the DC FQDN; the cache selects the identity")

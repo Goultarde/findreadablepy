@@ -1,7 +1,7 @@
 # findreadablepy
 
-Audit défensif des noms d’attributs LDAP renvoyés par Active Directory dans un
-sous-arbre explicite. Le rapport compte les entrées par attribut et indique le
+Audit défensif des noms d’attributs LDAP renvoyés par Active Directory dans le
+domaine par défaut ou dans un sous-arbre choisi. Le rapport compte les entrées par attribut et indique le
 bit confidentiel du schéma (`searchFlags & 0x80`), les correspondances par nom
 et les définitions de schéma manquantes.
 
@@ -19,12 +19,14 @@ compilateur C. Pour une installation limitée au mot de passe, omettre
 ## Utilisation
 
 ```sh
-findreadable -k dc01.example.com \
-  --base-dn 'OU=Audit,DC=example,DC=com' --ca-file ad-ca.pem
+findreadable -k dc01.example.com --ca-file ad-ca.pem
 
 findreadable 'example.com/auditor@dc01.example.com' \
   --base-dn 'OU=Audit,DC=example,DC=com' --ca-file ad-ca.pem
 ```
+
+Sans `--base-dn`, l’audit utilise le `defaultNamingContext` annoncé par le
+contrôleur de domaine. Indiquer `--base-dn` pour limiter la recherche à un sous-arbre.
 
 `-k` utilise le cache Kerberos courant, qui peut être sélectionné avec
 `KRB5CCNAME`. Le mode mot de passe utilise un bind LDAP simple avec un UPN
