@@ -103,7 +103,7 @@ def main():
         ) as connection:
             audit(connection, args.base_dn)
     except errors as error:
-        print(f"findreadablepy: {error}", file=sys.stderr)
+        print(f"findreadable: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130

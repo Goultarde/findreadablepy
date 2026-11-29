@@ -8,10 +8,10 @@ et les définitions de schéma manquantes.
 ## Installation
 
 ```sh
-pipx install 'findreadablepy[kerberos] @ git+ssh://git@github.com/Goultarde/findreadablepy.git'
+pipx install 'findreadablepy[kerberos] @ git+https://github.com/Goultarde/findreadablepy.git'
 ```
 
-Pour un dépôt privé, Git doit disposer d’un accès au dépôt. Sur Debian ou
+Sur Debian ou
 Ubuntu, l’extra Kerberos peut nécessiter `libkrb5-dev`, `python3-dev` et un
 compilateur C. Pour une installation limitée au mot de passe, omettre
 `[kerberos]`.
@@ -19,10 +19,10 @@ compilateur C. Pour une installation limitée au mot de passe, omettre
 ## Utilisation
 
 ```sh
-findreadablepy -k dc01.example.com \
+findreadable -k dc01.example.com \
   --base-dn 'OU=Audit,DC=example,DC=com' --ca-file ad-ca.pem
 
-findreadablepy 'example.com/auditor@dc01.example.com' \
+findreadable 'example.com/auditor@dc01.example.com' \
   --base-dn 'OU=Audit,DC=example,DC=com' --ca-file ad-ca.pem
 ```
 
