@@ -1,9 +1,12 @@
 import argparse
+import os
 import re
 import socket
 import ssl
 import sys
 from collections import Counter
+from contextlib import closing
+from functools import partial
 from getpass import getpass
 from ipaddress import ip_address
 
@@ -20,12 +23,18 @@ def entries(responses):
     return (entry["raw_attributes"] for entry in responses if entry["type"] == "searchResEntry")
 
 
-def audit(connection, base_dn):
+def audit(connection, base_dn, search=None):
     contexts = ["schemaNamingContext"]
     if base_dn is None:
         contexts.append("defaultNamingContext")
-    connection.search("", "(objectClass=*)", search_scope=BASE, attributes=contexts)
-    root = next(entries(connection.response), {})
+    if search is None:
+        connection.search("", "(objectClass=*)", search_scope=BASE, attributes=contexts)
+        root = next(entries(connection.response), {})
+        search = connection.extend.standard.paged_search
+    else:
+        root = next(entries(search(
+            "", "(objectClass=*)", search_scope=BASE, attributes=contexts,
+        )), {})
     if not root.get("schemaNamingContext"):
         raise ValueError("RootDSE did not return schemaNamingContext.")
     schema_dn = root["schemaNamingContext"][0].decode("utf-8")
@@ -35,7 +44,6 @@ def audit(connection, base_dn):
             raise ValueError("RootDSE did not return defaultNamingContext. Specify --base-dn.")
         base_dn = defaults[0].decode("utf-8")
 
-    search = connection.extend.standard.paged_search
     schema = {}
     for attrs in entries(search(
         schema_dn, "(objectClass=attributeSchema)", attributes=["lDAPDisplayName", "searchFlags"],
@@ -73,6 +81,56 @@ def audit(connection, base_dn):
         print(f"{name:<38} {count:>8}  {finding}")
 
 
+def impacket_search(connection, base, filter_, *, attributes, paged_size=200,
+                    search_scope=None, types_only=False, paged_criticality=False):
+    from impacket.ldap.ldapasn1 import Scope, SearchResultEntry, SimplePagedResultsControl
+
+    controls = [] if search_scope == BASE else [
+        SimplePagedResultsControl(criticality=paged_criticality, size=paged_size),
+    ]
+    for result in connection.search(
+        searchBase=base, searchFilter=filter_, attributes=attributes,
+        scope=Scope("baseObject") if search_scope == BASE else None,
+        typesOnly=types_only, searchControls=controls,
+    ):
+        if isinstance(result, SearchResultEntry):
+            yield {
+                "type": "searchResEntry",
+                "raw_attributes": {
+                    str(attribute["type"]): [value.asOctets() for value in attribute["vals"]]
+                    for attribute in result["attributes"]
+                },
+            }
+
+
+def audit_kerberos(host, dc_ip, base_dn, domain, username, password, kdc_host):
+    from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
+
+    cache = os.environ.get("KRB5CCNAME")
+    use_cache = username is None
+    if use_cache and not cache:
+        raise ValueError("Set KRB5CCNAME to the path of a Kerberos cache file.")
+    if use_cache:
+        os.environ["KRB5CCNAME"] = cache.removeprefix("FILE:")
+    try:
+        for scheme in ("ldap", "ldaps"):
+            with closing(LDAPConnection(f"{scheme}://{host}", dstIp=dc_ip)) as connection:
+                try:
+                    connection.kerberosLogin(
+                        username or "", password or "", (domain or "").upper(),
+                        kdcHost=kdc_host, useCache=use_cache,
+                    )
+                except LDAPSessionError as error:
+                    if scheme == "ldap" and "strongerAuthRequired" in str(error):
+                        continue
+                    raise
+                audit(connection, base_dn, search=partial(impacket_search, connection))
+                return
+    finally:
+        if use_cache:
+            os.environ["KRB5CCNAME"] = cache
+
+
 class PinnedAddressServer(Server):
     def __init__(self, host, dc_ip, **kwargs):
         super().__init__(host, **kwargs)
@@ -90,7 +148,7 @@ class PinnedAddressServer(Server):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Audit AD attribute names returned over LDAPS.")
+    parser = argparse.ArgumentParser(description="Audit attribute names returned by Active Directory.")
     parser.add_argument("target", nargs="?", help="DC FQDN, or DOMAIN/user[@DC] for password auth")
     parser.add_argument("--dc-host", help="DC hostname used for LDAPS and Kerberos")
     parser.add_argument("--dc-ip", type=ip_address, help="IPv4 or IPv6 address to connect to")
@@ -101,11 +159,11 @@ def main():
     parser.add_argument("-k", action="store_true", help="use Kerberos authentication")
     parser.add_argument("--use-kcache", action="store_true", help="use the Kerberos cache selected by KRB5CCNAME")
     parser.add_argument("--ca-file", help="PEM CA bundle for validating the DC certificate")
-    parser.add_argument("--insecure", action="store_true", help="skip LDAPS certificate verification with Kerberos")
+    parser.add_argument("--kdc-host", "--kdcHost", help="KDC address for the default Kerberos transport")
     args = parser.parse_args()
     kerberos = args.k or args.use_kcache
-    if args.insecure and (not kerberos or args.ca_file is not None):
-        parser.error("--insecure requires Kerberos and cannot be combined with --ca-file")
+    if args.kdc_host and (not kerberos or args.ca_file is not None):
+        parser.error("--kdc-host requires Kerberos without --ca-file")
     target = args.target or ""
     inline_password = None
     account, colon, password = target.partition(":")
@@ -143,6 +201,20 @@ def main():
 
     errors = (LDAPException, OSError, ValueError, ImportError, EOFError)
     try:
+        if has_account and password is None:
+            password = getpass("Password: ")
+        if has_account and not password:
+            parser.error("the password must be nonempty")
+        if kerberos and args.ca_file is None:
+            from impacket.krb5.kerberosv5 import KerberosError
+            from impacket.ldap.ldap import LDAPSessionError
+
+            errors += (KerberosError, LDAPSessionError)
+            audit_kerberos(
+                host, str(args.dc_ip) if args.dc_ip is not None else None, args.base_dn,
+                domain, username, password, args.kdc_host,
+            )
+            return 0
         if kerberos:
             from gssapi.exceptions import GSSError
 
@@ -152,10 +224,6 @@ def main():
             auth = {"authentication": SIMPLE, "user": f"{username}@{domain}"}
 
         if has_account:
-            if password is None:
-                password = getpass("Password: ")
-            if not password:
-                parser.error("the password must be nonempty")
             if kerberos:
                 from gssapi import MechType, Name, NameType
                 from gssapi.raw import acquire_cred_with_password
@@ -170,7 +238,7 @@ def main():
         server_options = {
             "port": 636, "use_ssl": True, "get_info": NONE, "connect_timeout": 10,
             "tls": Tls(
-                validate=ssl.CERT_NONE if args.insecure else ssl.CERT_REQUIRED,
+                validate=ssl.CERT_REQUIRED,
                 ca_certs_file=args.ca_file, sni=host,
             ),
         }

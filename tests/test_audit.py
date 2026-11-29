@@ -1,5 +1,5 @@
 import io
-import ssl
+import os
 import unittest
 from contextlib import redirect_stdout
 from importlib.util import find_spec
@@ -71,11 +71,13 @@ class AuditTest(unittest.TestCase):
     def test_kerberos_password_supplies_initiator_credentials_to_ldap(self):
         for account in ("example.com/auditor", "example.com/auditor:test@value:1"):
             with self.subTest(account=account):
-                argv = ["findreadable", "-k", account, "--dc-host", "dc01.example.com"]
+                argv = ["findreadable", "-k", account, "--dc-host", "dc01.example.com", "--ca-file", "test.pem"]
                 with (
                     patch("sys.argv", argv),
                     patch("findreadable.getpass", return_value="test") as prompt,
                     patch("gssapi.raw.acquire_cred_with_password") as acquire,
+                    patch("findreadable.Tls"),
+                    patch("findreadable.Server"),
                     patch("findreadable.Connection") as bind,
                     patch("findreadable.audit"),
                 ):
@@ -91,26 +93,61 @@ class AuditTest(unittest.TestCase):
                 self.assertNotIn("password", bind.call_args.kwargs)
 
 
-    @unittest.skipUnless(find_spec("gssapi"), "requires the kerberos extra")
-    def test_netexec_style_kerberos_options_select_password_or_cache(self):
-        for options in (["-k", "-d", "example.com", "-u", "auditor", "-p", "test"], ["--use-kcache", "--insecure"]):
-            with self.subTest(options=options):
-                with (
-                    patch("sys.argv", ["findreadable", "dc01.example.com", *options]),
-                    patch("findreadable.getpass") as prompt,
-                    patch("gssapi.raw.acquire_cred_with_password") as acquire,
-                    patch("findreadable.Connection") as bind,
-                    patch("findreadable.audit"),
-                ):
-                    self.assertEqual(main(), 0)
-                prompt.assert_not_called()
-                self.assertEqual(
-                    bind.call_args.args[0].tls.validate,
-                    ssl.CERT_NONE if "--insecure" in options else ssl.CERT_REQUIRED,
-                )
-                if "-p" in options:
-                    self.assertEqual(acquire.call_args.args[1], b"test")
-                    self.assertIn("sasl_credentials", bind.call_args.kwargs)
-                else:
-                    acquire.assert_not_called()
-                    self.assertNotIn("sasl_credentials", bind.call_args.kwargs)
+    @unittest.skipUnless(find_spec("impacket"), "requires the kerberos extra")
+    def test_kerberos_retries_ldaps_only_after_stronger_auth_required(self):
+        from impacket.ldap.ldap import LDAPSessionError
+
+        ldap, ldaps = Mock(), Mock()
+        ldap.kerberosLogin.side_effect = LDAPSessionError(errorString="strongerAuthRequired")
+        argv = ["findreadable", "dc01.example.com", "-k", "-d", "example.com", "-u", "auditor", "-p", "test"]
+        with (
+            patch("sys.argv", argv),
+            patch("impacket.ldap.ldap.LDAPConnection", side_effect=[ldap, ldaps]) as connect,
+            patch("findreadable.audit") as run_audit,
+        ):
+            self.assertEqual(main(), 0)
+
+        self.assertEqual([call.args[0] for call in connect.call_args_list], [
+            "ldap://dc01.example.com", "ldaps://dc01.example.com",
+        ])
+        ldaps.kerberosLogin.assert_called_once_with(
+            "auditor", "test", "EXAMPLE.COM", kdcHost=None, useCache=False,
+        )
+        ldap.close.assert_called_once()
+        ldaps.close.assert_called_once()
+        self.assertIs(run_audit.call_args.args[0], ldaps)
+
+    @unittest.skipUnless(find_spec("impacket"), "requires the kerberos extra")
+    def test_kerberos_cache_search_requests_names_only(self):
+        from impacket.ldap.ldapasn1 import SearchResultEntry
+
+        def result(**attributes):
+            row = SearchResultEntry()
+            for index, (name, values) in enumerate(attributes.items()):
+                row["attributes"][index]["type"] = name
+                row["attributes"][index]["vals"].setComponents(*values)
+            return row
+
+        argv = ["findreadable", "dc01.example.com", "--use-kcache"]
+        with (
+            patch("sys.argv", argv),
+            patch.dict(os.environ, {"KRB5CCNAME": "FILE:/tmp/test.ccache"}),
+            patch("impacket.ldap.ldap.LDAPConnection") as connect,
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            connection = connect.return_value
+            connection.search.side_effect = [
+                [result(schemaNamingContext=[b"CN=Schema"], defaultNamingContext=[b"DC=example,DC=com"])],
+                [result(lDAPDisplayName=[b"privateField"], searchFlags=[b"128"])],
+                [result(privateField=[])],
+            ]
+            self.assertEqual(main(), 0)
+            self.assertEqual(os.environ["KRB5CCNAME"], "FILE:/tmp/test.ccache")
+
+        connect.assert_called_once_with("ldap://dc01.example.com", dstIp=None)
+        self.assertTrue(connection.kerberosLogin.call_args.kwargs["useCache"])
+        self.assertEqual([call.kwargs["typesOnly"] for call in connection.search.call_args_list], [
+            False, False, True,
+        ])
+        self.assertTrue(connection.search.call_args.kwargs["searchControls"])
+        self.assertIn("confidential flag set", output.getvalue())
