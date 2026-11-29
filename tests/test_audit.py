@@ -88,3 +88,24 @@ class AuditTest(unittest.TestCase):
                     bind.call_args.kwargs["sasl_credentials"], (False, None, acquire.return_value.creds),
                 )
                 self.assertNotIn("password", bind.call_args.kwargs)
+
+
+    @unittest.skipUnless(find_spec("gssapi"), "requires the kerberos extra")
+    def test_netexec_style_kerberos_options_select_password_or_cache(self):
+        for options in (["-k", "-d", "example.com", "-u", "auditor", "-p", "test"], ["--use-kcache"]):
+            with self.subTest(options=options):
+                with (
+                    patch("sys.argv", ["findreadable", "dc01.example.com", *options]),
+                    patch("findreadable.getpass") as prompt,
+                    patch("gssapi.raw.acquire_cred_with_password") as acquire,
+                    patch("findreadable.Connection") as bind,
+                    patch("findreadable.audit"),
+                ):
+                    self.assertEqual(main(), 0)
+                prompt.assert_not_called()
+                if "-p" in options:
+                    self.assertEqual(acquire.call_args.args[1], b"test")
+                    self.assertIn("sasl_credentials", bind.call_args.kwargs)
+                else:
+                    acquire.assert_not_called()
+                    self.assertNotIn("sasl_credentials", bind.call_args.kwargs)

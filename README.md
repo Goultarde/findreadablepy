@@ -37,12 +37,14 @@ findreadable example.com/auditor --dc-host dc01.example.com --dc-ip 192.0.2.10
 Sans `--base-dn`, l’audit utilise le `defaultNamingContext` annoncé par le
 contrôleur de domaine. Indiquer `--base-dn` pour limiter la recherche à un sous-arbre.
 
-Avec `-k`, l’outil utilise le cache courant (sélectionnable avec `KRB5CCNAME`)
-si aucun compte n’est précisé. Tu peux aussi fournir un compte pour obtenir
-des tickets Kerberos avec un mot de passe saisi de façon masquée.
+Utiliser `-k` avec `-d` et `-u` pour obtenir les tickets Kerberos à partir
+d’un compte. Le mot de passe est demandé de façon masquée si `-p` est omis.
+Utiliser `--use-kcache` pour sélectionner explicitement le cache courant,
+configurable avec `KRB5CCNAME`. La forme `-k DC` utilise aussi ce cache.
 
 ```sh
-findreadable -k 'EXAMPLE.COM/auditor' --dc-host dc01.example.com --ca-file ad-ca.pem
+findreadable dc01.example.com -k -d EXAMPLE.COM -u auditor --ca-file ad-ca.pem
+findreadable dc01.example.com --use-kcache --ca-file ad-ca.pem
 ```
 
 Avec `--dc-host`, la forme `REALM/utilisateur:mot_de_passe` fonctionne

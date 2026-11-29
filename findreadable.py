@@ -95,9 +95,14 @@ def main():
     parser.add_argument("--dc-host", help="DC hostname used for LDAPS and Kerberos")
     parser.add_argument("--dc-ip", type=ip_address, help="IPv4 or IPv6 address to connect to")
     parser.add_argument("--base-dn", help="LDAP subtree to audit (default: AD default naming context)")
-    parser.add_argument("-k", action="store_true", help="use Kerberos with the current cache or a supplied account")
+    parser.add_argument("-d", "--domain", help="account domain or Kerberos realm")
+    parser.add_argument("-u", "--username", help="account username")
+    parser.add_argument("-p", "--password", help="account password (omit to prompt)")
+    parser.add_argument("-k", action="store_true", help="use Kerberos authentication")
+    parser.add_argument("--use-kcache", action="store_true", help="use the Kerberos cache selected by KRB5CCNAME")
     parser.add_argument("--ca-file", help="PEM CA bundle for validating the DC certificate")
     args = parser.parse_args()
+    kerberos = args.k or args.use_kcache
     target = args.target or ""
     inline_password = None
     account, colon, password = target.partition(":")
@@ -106,7 +111,7 @@ def main():
         inline_password = password
     identity, separator, host = target.rpartition("@")
     if not separator:
-        if args.k and "/" not in target:
+        if (kerberos or args.username is not None) and "/" not in target:
             host = target
         else:
             identity, host = target, ""
@@ -118,13 +123,24 @@ def main():
         parser.error("supply a DC hostname in target or with --dc-host")
     if args.base_dn is not None and not args.base_dn.strip():
         parser.error("--base-dn must be nonempty")
-    domain, _, username = identity.partition("/")
-    if (identity or not args.k) and (not domain or not username or ":" in username):
-        parser.error("use DOMAIN/user[@DC], or DOMAIN/user:password with --dc-host")
+    if identity and (args.domain is not None or args.username is not None):
+        parser.error("use a positional account or -d and -u")
+    if inline_password is not None and args.password is not None:
+        parser.error("specify the password only once")
+
+    domain, _, username = identity.partition("/") if identity else (args.domain, "", args.username)
+    password = args.password if args.password is not None else inline_password
+    has_account = bool(identity) or args.domain is not None or args.username is not None
+    if has_account and (not domain or not username or ":" in username):
+        parser.error("supply an account as DOMAIN/user or with both -d and -u")
+    if args.use_kcache and (has_account or password is not None):
+        parser.error("--use-kcache selects the account from the cache")
+    if not has_account and (not kerberos or password is not None):
+        parser.error("supply an account with -d and -u or select the Kerberos cache")
 
     errors = (LDAPException, OSError, ValueError, ImportError, EOFError)
     try:
-        if args.k:
+        if kerberos:
             from gssapi.exceptions import GSSError
 
             errors += (GSSError,)
@@ -132,11 +148,12 @@ def main():
         else:
             auth = {"authentication": SIMPLE, "user": f"{username}@{domain}"}
 
-        if identity:
-            password = inline_password if inline_password is not None else getpass("Password: ")
+        if has_account:
+            if password is None:
+                password = getpass("Password: ")
             if not password:
                 parser.error("the password must be nonempty")
-            if args.k:
+            if kerberos:
                 from gssapi import MechType, Name, NameType
                 from gssapi.raw import acquire_cred_with_password
 
